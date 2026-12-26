@@ -3,6 +3,9 @@
   const C = window.VyCalc;
   const cfg = window.VY_CONFIG || {};
   const TARGET = cfg.SAVINGS_TARGET ?? 0.2;
+  const AI = cfg.AI_ENABLED === true; // tắt thì ẩn các nút Đọc ảnh / AI đề xuất
+  // Gợi ý khi không dùng AI: nhờ Claude trên claude.ai đổi ảnh thành CSV rồi nhập file
+  const noAiHint = (sample) => `<div class="hint">Mẹo: gửi ảnh chụp màn hình cho Claude trên claude.ai, nhờ chuyển thành bảng CSV theo cột của file mẫu <a href="${sample}" download>${sample}</a>, rồi nhập file ở đây.</div>`;
   const $ = (s, el = document) => el.querySelector(s);
   const $$ = (s, el = document) => [...el.querySelectorAll(s)];
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -451,7 +454,12 @@
           <div class="row end"><button class="btn" id="mSave">Lưu</button></div>
         </div>
 
-        <div class="card stack">
+        ${!AI ? `<div class="card stack" style="align-self:start">
+          <h3 class="card-title" style="margin:0">Nhập file Excel/CSV</h3>
+          <div class="muted">Cột: Ngày, Số tiền, Loại (Thu/Chi), Danh mục, Ghi chú. App cho xem lại và báo khoản trùng trước khi lưu.</div>
+          <div><label class="btn ghost small" style="cursor:pointer">${ICON.sheet}Chọn file Excel/CSV<input type="file" id="fileXls" accept=".xlsx,.xls,.csv" hidden></label></div>
+          ${noAiHint('mau-nhap-lieu.csv')}
+        </div>` : `<div class="card stack">
           <h3 class="card-title" style="margin:0">Từ ảnh chụp màn hình</h3>
           <label class="drop" id="drop">
             ${ICON.image}
@@ -465,7 +473,7 @@
             <button class="btn" id="readBtn" ${S.images.length ? '' : 'disabled'}>${ICON.spark}Đọc ảnh</button>
           </div>
           ${S.store.mode === 'demo' ? '<div class="hint">Đọc ảnh cần kết nối Supabase.</div>' : ''}
-        </div>
+        </div>`}
       </div>
       <div id="previewBox"></div>`;
 
@@ -500,20 +508,22 @@
       } catch (err) { toast(err.message, true); }
     });
 
-    // ảnh
+    // ảnh (chỉ khi bật AI)
     const drop = $('#drop');
-    $('#fileImg').addEventListener('change', (e) => addImages(e.target.files));
-    ['dragenter', 'dragover'].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add('over'); }));
-    ['dragleave', 'drop'].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.remove('over'); }));
-    drop.addEventListener('drop', (e) => addImages(e.dataTransfer.files));
-    $('#readBtn').addEventListener('click', readImages);
+    if (drop) {
+      $('#fileImg').addEventListener('change', (e) => addImages(e.target.files));
+      ['dragenter', 'dragover'].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add('over'); }));
+      ['dragleave', 'drop'].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.remove('over'); }));
+      drop.addEventListener('drop', (e) => addImages(e.dataTransfer.files));
+      $('#readBtn').addEventListener('click', readImages);
+    }
     $('#fileXls').addEventListener('change', (e) => importSheet(e.target.files[0]));
     drawThumbs();
     drawPreview();
   }
 
   document.addEventListener('paste', (e) => {
-    if (S.view !== 'add') return;
+    if (S.view !== 'add' || !AI) return;
     const files = [...(e.clipboardData?.items || [])].filter((i) => i.type.startsWith('image/')).map((i) => i.getAsFile());
     if (files.length) { e.preventDefault(); addImages(files); }
   });
@@ -948,7 +958,7 @@
     const why = (id) => reasons[id] || (sg.basis[id]?.months ? `TB ${sg.basis[id].months} tháng: ${C.formatShort(sg.basis[id].avg)}` : 'Chưa có lịch sử');
     const { bg, close } = modal(`
       <h3 class="card-title" style="margin:0">Ngân sách ${C.monthLabel(key).toLowerCase()}</h3>
-      <div class="row"><button class="btn ghost small" id="pAi">${ICON.spark}AI đề xuất</button><button class="btn ghost small" id="pAvg">Theo trung bình 3 tháng</button></div>
+      <div class="row">${AI ? `<button class="btn ghost small" id="pAi">${ICON.spark}AI đề xuất</button>` : ''}<button class="btn ghost small" id="pAvg">Theo trung bình 3 tháng</button></div>
       <div class="note-box" id="pSum" ${summary ? '' : 'hidden'}>${esc(summary)}</div>
       <div class="plan-list">${cats.map((c) => `<div class="plan-row"><div><b>${esc(c.name)}</b>${lenientIds().includes(c.id) ? ' <span class="hint">chỉ báo khi vượt</span>' : ''}<div class="hint" data-why="${c.id}">${esc(why(c.id))}</div></div>
         <input class="input num" data-pl="${c.id}" inputmode="decimal" value="${vals[c.id] ? plain(vals[c.id]) : ''}" placeholder="0"></div>`).join('')}</div>
@@ -971,7 +981,7 @@
     totals();
     $('#pX', bg).addEventListener('click', close);
     $('#pAvg', bg).addEventListener('click', () => { reasons = {}; summary = ''; fill(sg.lines); });
-    $('#pAi', bg).addEventListener('click', async (e) => {
+    $('#pAi', bg)?.addEventListener('click', async (e) => {
       const btn = e.currentTarget;
       const months = [3, 2, 1].map((i) => C.shiftMonth(key, -i));
       const sumOf = (id, m) => S.txs.filter((t) => t.kind === 'expense' && t.category_id === id && t.date.startsWith(m)).reduce((s, t) => s + Number(t.amount), 0);
@@ -1855,10 +1865,10 @@
       box.innerHTML = `<div class="card empty stack" style="align-items:center">
         <div>Chưa có cổ phiếu nào ${deco('୨ৎ')}</div>
         <div class="hint">Bắt đầu bằng cách nhập các mã đang giữ: số lượng và giá vốn trong app chứng khoán.</div>
-        <div class="row" style="justify-content:center"><button class="btn" id="kOpen">${ICON.plus}Nhập danh mục đang giữ</button><button class="btn ghost" id="kImg">${ICON.image}Đọc ảnh danh mục</button></div>
+        <div class="row" style="justify-content:center"><button class="btn" id="kOpen">${ICON.plus}Nhập danh mục đang giữ</button>${AI ? `<button class="btn ghost" id="kImg">${ICON.image}Đọc ảnh danh mục</button>` : ''}</div>
       </div>`;
       $('#kOpen').addEventListener('click', openingModal);
-      $('#kImg').addEventListener('click', () => { S.stk.tab = 'trades'; viewStocks(); });
+      $('#kImg')?.addEventListener('click', () => { S.stk.tab = 'trades'; viewStocks(); });
       return;
     }
     const pf = pfNow();
@@ -2114,7 +2124,12 @@
           : `<div class="empty">Chưa có lệnh nào ${deco('⋆🐾°')}</div>`}
       </div>
       <div class="stack">
-        <div class="card stack">
+        ${!AI ? `<div class="card stack">
+          <h3 class="card-title" style="margin:0">Nhập file Excel/CSV</h3>
+          <div class="muted">Cột: Ngày, Mã, Loại, Khối lượng, Giá. Xem lại trước khi lưu.</div>
+          <div><label class="btn ghost small" style="cursor:pointer">${ICON.sheet}Chọn file Excel/CSV<input type="file" id="kXls" accept=".xlsx,.xls,.csv" hidden></label></div>
+          ${noAiHint('mau-chung-khoan.csv')}
+        </div>` : `<div class="card stack">
           <h3 class="card-title" style="margin:0">Đọc ảnh từ app chứng khoán</h3>
           <label class="drop" id="kDrop">${ICON.image}<b>Kéo thả, dán hoặc chọn ảnh</b><span>Sổ lệnh khớp, danh mục hoặc bảng giá</span><input type="file" id="kFile" accept="image/*" multiple hidden></label>
           <div class="thumbs" id="kThumbs"></div>
@@ -2123,7 +2138,7 @@
             <button class="btn" id="kRead" ${st.images.length ? '' : 'disabled'}>${ICON.spark}Đọc ảnh</button>
           </div>
           ${S.store.mode === 'demo' ? '<div class="hint">Đọc ảnh cần kết nối Supabase.</div>' : ''}
-        </div>
+        </div>`}
         <div class="card stack">
           <h3 class="card-title" style="margin:0">Phí & thuế</h3>
           <div class="grid three-col" style="gap:10px">
@@ -2141,11 +2156,13 @@
     $('#kSym')?.addEventListener('change', (e) => { st.sym = e.target.value; stkTrades(); });
     $$('[data-kdel]').forEach((b) => b.addEventListener('click', () => delTrade(b.dataset.kdel)));
     const drop = $('#kDrop');
-    $('#kFile').addEventListener('change', (e) => addStkImages(e.target.files));
-    ['dragenter', 'dragover'].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add('over'); }));
-    ['dragleave', 'drop'].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.remove('over'); }));
-    drop.addEventListener('drop', (e) => addStkImages(e.dataTransfer.files));
-    $('#kRead').addEventListener('click', readStkImages);
+    if (drop) {
+      $('#kFile').addEventListener('change', (e) => addStkImages(e.target.files));
+      ['dragenter', 'dragover'].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add('over'); }));
+      ['dragleave', 'drop'].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.remove('over'); }));
+      drop.addEventListener('drop', (e) => addStkImages(e.dataTransfer.files));
+      $('#kRead').addEventListener('click', readStkImages);
+    }
     $('#kXls').addEventListener('change', (e) => importStkSheet(e.target.files[0]));
     $('#fSave').addEventListener('click', async () => {
       const v = ['fFee', 'fTax', 'fDiv'].map((id) => parseRate($(`#${id}`).value));
@@ -2598,13 +2615,13 @@
       ${moneyField('pUsd', 'USD — giá ngân hàng mua vào', usd, usd ? C.formatVND(usd) : 'Gõ 26,3 hay 26.300 đều được')}
       <div class="hint">Dùng giá <b>mua vào</b> (số tiền chị nhận được nếu bán lại) để tài sản không bị tính cao hơn thực tế.</div>
       <div class="row between">
-        <label class="btn ghost small" style="cursor:pointer">${ICON.image}Đọc ảnh bảng giá<input type="file" id="pImg" accept="image/*" hidden></label>
+        ${AI ? `<label class="btn ghost small" style="cursor:pointer">${ICON.image}Đọc ảnh bảng giá<input type="file" id="pImg" accept="image/*" hidden></label>` : '<span></span>'}
         <span class="row"><button class="btn ghost" id="pX">Hủy</button><button class="btn" id="pS">Lưu giá</button></span>
       </div>`);
     $('#pX', bg).addEventListener('click', close);
     bindPriceHint('pGold', bg, VA.goldPerChi, '/chỉ');
     bindPriceHint('pUsd', bg, VA.usdRate);
-    $('#pImg', bg).addEventListener('change', async (e) => {
+    $('#pImg', bg)?.addEventListener('change', async (e) => {
       const files = [...e.target.files].slice(0, 4);
       if (!files.length) return;
       try {
