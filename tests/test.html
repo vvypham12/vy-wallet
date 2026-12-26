@@ -1,0 +1,361 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <title>Vy Wallet — kiểm thử hàm tính toán</title>
+  <style>
+    body { font-family: system-ui, sans-serif; background: #fff4f8; color: #5b2443; padding: 24px; }
+    .pass { color: #2f9e7a; } .fail { color: #d6336c; font-weight: 700; }
+    li { margin: 3px 0; font-family: ui-monospace, monospace; font-size: 13px; }
+    h1 { font-style: italic; }
+  </style>
+</head>
+<body>
+  <h1>💎 Kiểm thử VyCalc</h1>
+  <p id="summary"></p>
+  <ul id="out"></ul>
+  <script src="../js/calc.js"></script>
+  <script src="../js/finance.js"></script>
+  <script src="../js/stocks.js"></script>
+  <script src="../js/assets.js"></script>
+  <script src="../js/budget.js"></script>
+  <script src="../js/plan.js"></script>
+  <script>
+    const C = window.VyCalc;
+    const out = document.getElementById('out');
+    let pass = 0, fail = 0;
+    function eq(name, got, want) {
+      const ok = JSON.stringify(got) === JSON.stringify(want);
+      ok ? pass++ : fail++;
+      const li = document.createElement('li');
+      li.className = ok ? 'pass' : 'fail';
+      li.textContent = `${ok ? '✔' : '✘'} ${name}${ok ? '' : ` — nhận ${JSON.stringify(got)}, cần ${JSON.stringify(want)}`}`;
+      out.appendChild(li);
+    }
+    const near = (a, b) => Math.abs(a - b) < 1e-9;
+
+    // parseVND
+    eq('parseVND "1.250.000"', C.parseVND('1.250.000'), 1250000);
+    eq('parseVND "1,250,000"', C.parseVND('1,250,000'), 1250000);
+    eq('parseVND "150k"', C.parseVND('150k'), 150000);
+    eq('parseVND "150K"', C.parseVND('150K'), 150000);
+    eq('parseVND "1,5tr"', C.parseVND('1,5tr'), 1500000);
+    eq('parseVND "1.5tr"', C.parseVND('1.5tr'), 1500000);
+    eq('parseVND "2 triệu"', C.parseVND('2 triệu'), 2000000);
+    eq('parseVND "1,2 tỷ"', C.parseVND('1,2 tỷ'), 1200000000);
+    eq('parseVND "45.000đ"', C.parseVND('45.000đ'), 45000);
+    eq('parseVND "45.000 VND"', C.parseVND('45.000 VND'), 45000);
+    eq('parseVND "-200.000"', C.parseVND('-200.000'), -200000);
+    eq('parseVND số 99.6', C.parseVND(99.6), 100);
+    eq('parseVND "" → NaN', Number.isNaN(C.parseVND('')), true);
+    eq('parseVND "abc" → NaN', Number.isNaN(C.parseVND('abc')), true);
+
+    // formatVND / formatShort
+    eq('formatVND 1250000', C.formatVND(1250000), '1.250.000 ₫');
+    eq('formatVND âm', C.formatVND(-5000), '-5.000 ₫');
+    eq('formatVND có dấu +', C.formatVND(5000, { sign: true }), '+5.000 ₫');
+    eq('formatShort 1.500.000', C.formatShort(1500000), '1.5 tr');
+    eq('formatShort 45.000', C.formatShort(45000), '45k');
+    eq('formatShort 2,5 tỷ', C.formatShort(2500000000), '2.5 tỷ');
+
+    // tháng
+    eq('shiftMonth 2026-01 -1', C.shiftMonth('2026-01', -1), '2025-12');
+    eq('shiftMonth 2026-12 +1', C.shiftMonth('2026-12', 1), '2027-01');
+    eq('shiftMonth 2026-03 -14', C.shiftMonth('2026-03', -14), '2025-01');
+    eq('lastNMonths 3', C.lastNMonths('2026-02', 3), ['2025-12', '2026-01', '2026-02']);
+    eq('daysInMonth 2028-02 (nhuận)', C.daysInMonth('2028-02'), 29);
+    eq('daysInMonth 2026-02', C.daysInMonth('2026-02'), 28);
+
+    // ngày
+    eq('parseDate 25/12/2026', C.parseDate('25/12/2026'), '2026-12-25');
+    eq('parseDate 5-1-26', C.parseDate('5-1-26'), '2026-01-05');
+    eq('parseDate 2026-12-25 10:30', C.parseDate('2026-12-25 10:30'), '2026-12-25');
+    eq('parseDate 31/02/2026 sai', C.parseDate('31/02/2026'), null);
+    eq('parseDate số Excel 46381', C.parseDate(46381), '2026-12-25');
+    eq('isValidISODate 2026-13-01', C.isValidISODate('2026-13-01'), false);
+
+    // tổng hợp
+    const txs = [
+      { date: '2026-12-01', amount: 18000000, kind: 'income', category_id: 'luong' },
+      { date: '2026-12-02', amount: 50000, kind: 'expense', category_id: 'an' },
+      { date: '2026-12-09', amount: 70000, kind: 'expense', category_id: 'an' },
+      { date: '2026-12-30', amount: 500000, kind: 'expense', category_id: 'shopee' },
+      { date: '2026-11-30', amount: 999, kind: 'expense', category_id: 'an' },
+    ];
+    const s = C.summarize(C.inMonth(txs, '2026-12'));
+    eq('summarize thu', s.income, 18000000);
+    eq('summarize chi', s.expense, 620000);
+    eq('summarize còn lại', s.net, 17380000);
+    eq('summarize tỷ lệ tiết kiệm', near(s.savingsRate, 17380000 / 18000000), true);
+    eq('summarize theo danh mục', s.byCategory, { an: 120000, shopee: 500000 });
+    eq('summarize không thu → tỷ lệ null', C.summarize([{ amount: 1, kind: 'expense' }]).savingsRate, null);
+
+    // ngân sách
+    eq('budgetLevel 79%', C.budgetLevel(79, 100), 'ok');
+    eq('budgetLevel 80%', C.budgetLevel(80, 100), 'warn');
+    eq('budgetLevel 100%', C.budgetLevel(100, 100), 'over');
+    eq('budgetLevel không hạn mức', C.budgetLevel(100, 0), 'none');
+    const pace = C.budgetPace(1000000, 3100000, '2026-12', '2026-12-10');
+    eq('budgetPace mức nên chi tới ngày 10/31', pace.expected, 1000000);
+    eq('budgetPace dự báo cuối tháng', pace.projected, 3100000);
+    eq('budgetPace tháng đã qua', C.budgetPace(500, 1000, '2026-11', '2026-12-10').expected, 1000);
+    eq('pctChange 120 vs 100', near(C.pctChange(120, 100), 0.2), true);
+    eq('pctChange tháng trước 0', C.pctChange(5, 0), null);
+
+    // tuần
+    eq('weekIndex ngày 7', C.weekIndex('2026-12-07'), 0);
+    eq('weekIndex ngày 8', C.weekIndex('2026-12-08'), 1);
+    eq('weekIndex ngày 31', C.weekIndex('2026-12-31'), 4);
+    eq('weeklyByCategory ăn uống T12', C.weeklyByCategory(txs, '2026-12', 'an'), [50000, 70000, 0, 0, 0]);
+    eq('weeklyByCategory tháng 2 chỉ 4 tuần', C.weeklyByCategory(txs, '2026-02', 'an').length, 4);
+
+    // chống trùng
+    const existing = [{ date: '2026-12-02', amount: 50000, kind: 'expense', note: 'Trà sữa Phúc Long' }];
+    const dups = C.findDuplicates([
+      { date: '2026-12-02', amount: 50000, kind: 'expense', note: 'trà sữa phúc long' },
+      { date: '2026-12-02', amount: 50000, kind: 'expense', note: 'Cơm trưa' },
+      { date: '2026-12-03', amount: 50000, kind: 'expense', note: 'Cơm trưa' },
+      { date: '2026-12-03', amount: 50000, kind: 'expense', note: 'Cơm trưa' },
+    ], existing);
+    eq('findDuplicates', dups, ['exact', 'possible', null, 'exact']);
+    eq('normalize bỏ dấu', C.normalize('Đồ Ăn Vặt!'), 'do an vat');
+
+    // ===== Vòng 2: VyFin =====
+    const F = window.VyFin;
+    eq('annuityPayment 12tr 12% 12 tháng', Math.round(F.annuityPayment(12000000, 12, 12)), 1066185);
+    eq('annuityPayment lãi 0%', F.annuityPayment(1200, 0, 12), 100);
+    const dec = F.schedule({ principal: 12000000, annualPct: 12, months: 12, method: 'declining' });
+    eq('gốc đều: tháng đầu', dec.firstPayment, 1120000);
+    eq('gốc đều: tháng cuối', dec.lastPayment, 1010000);
+    eq('gốc đều: tổng lãi', dec.totalInterest, 780000);
+    eq('gốc đều: dư nợ cuối = 0', dec.rows[11].balance, 0);
+    const ann = F.schedule({ principal: 12000000, annualPct: 12, months: 12, method: 'annuity' });
+    eq('góp đều: tổng lãi ≈ 794.226', Math.abs(ann.totalInterest - 794226) <= 6, true);
+    eq('góp đều: mỗi tháng như nhau', ann.rows[0].payment === ann.rows[5].payment, true);
+    const flat = F.schedule({ principal: 12000000, annualPct: 12, months: 12, method: 'flat' });
+    eq('lãi phẳng: tổng lãi', flat.totalInterest, 1440000);
+    eq('lãi phẳng: lãi suất thực ~21,5%', flat.effectiveRate > 21 && flat.effectiveRate < 22, true);
+    const po = F.payoff({ balance: 1000000, annualPct: 12, payment: 600000 });
+    eq('payoff: 2 tháng', po.months, 2);
+    eq('payoff: tổng lãi', po.totalInterest, 14100);
+    eq('payoff: góp không đủ trả lãi', F.payoff({ balance: 100000000, annualPct: 12, payment: 1000000 }).never, true);
+    eq('gửi 100tr 6% 12 tháng lĩnh cuối kỳ', F.deposit({ amount: 100000000, annualPct: 6, months: 12 }).interest, 6000000);
+    eq('gửi 6 tháng tái tục 2 kỳ', F.deposit({ amount: 100000000, annualPct: 6, months: 6, periods: 2 }).interest, 6090000);
+    eq('lĩnh lãi hàng tháng', F.deposit({ amount: 100000000, annualPct: 6, months: 12, payout: 'monthly' }).monthlyPayout, 500000);
+    eq('rút trước hạn 3 tháng', F.earlyWithdraw({ amount: 100000000, nonTermPct: 0.2, monthsHeld: 3 }), 50000);
+    const ct = F.compareTerms(100000000, [{ months: 1, rate: 4 }, { months: 3, rate: 4.5 }, { months: 9, rate: 5.9 }, { months: 12, rate: 6.2 }], 12);
+    eq('compareTerms bỏ kỳ 9 tháng', ct.map((t) => t.months), [1, 3, 12]);
+    eq('compareTerms 12 tháng', ct[2].interest, 6200000);
+    const ds = F.debtStatus({ balance: 10000000, original_amount: 20000000, balance_date: '2026-01-01', annual_rate: 12, monthly_payment: 1000000 },
+      [{ id: 'p1', date: '2026-01-31', amount: 1000000 }, { id: 'p0', date: '2025-12-15', amount: 999 }], '2026-01-31');
+    eq('debtStatus lãi 30 ngày', ds.rows[0].interest, 98630);
+    eq('debtStatus dư nợ', ds.balance, 9098630);
+    eq('debtStatus bỏ lần trả trước ngày chốt', ds.rows.length, 1);
+    eq('debtStatus tiến độ', near(ds.progress, (20000000 - 9098630) / 20000000), true);
+    const hi = F.prepayVsSave({ balance: 50000000, annualPct: 12, payment: 3000000, extra: 2000000, savingsPct: 6, horizon: 12 });
+    eq('nợ 12% vs gửi 6% → trả sớm', hi.better, 'prepay');
+    eq('trả sớm xong sớm hơn', hi.monthsEarlier > 0, true);
+    const lo = F.prepayVsSave({ balance: 50000000, annualPct: 3, payment: 3000000, extra: 2000000, savingsPct: 6, horizon: 12 });
+    eq('nợ 3% vs gửi 6% → gửi', lo.better, 'save');
+    const fee = F.prepayVsSave({ balance: 50000000, annualPct: 6.5, payment: 3000000, extra: 2000000, savingsPct: 6, prepayFeePct: 3, horizon: 12 });
+    eq('phí trả trước 3% làm trả sớm kém hơn', fee.better, 'save');
+    eq('cùng tổng tiền chi: chênh lệch hữu hạn', Number.isFinite(hi.diff), true);
+    const em = F.emergency({ avgExpense: 8000000, months: 3, current: 10000000, monthlySurplus: 4000000 });
+    eq('quỹ dự phòng mục tiêu', em.target, 24000000);
+    eq('quỹ dự phòng thiếu', em.gap, 14000000);
+    eq('quỹ dự phòng số tháng', em.monthsToFill, 4);
+    eq('avgMonthly 3 tháng gần nhất', F.avgMonthly([
+      { date: '2026-09-02', amount: 6000000, kind: 'expense' }, { date: '2026-10-02', amount: 9000000, kind: 'expense' },
+      { date: '2026-11-02', amount: 9000000, kind: 'expense' }, { date: '2026-12-02', amount: 99000000, kind: 'expense' },
+      { date: '2026-08-02', amount: 50000000, kind: 'expense' },
+    ], '2026-12'), 8000000);
+
+    // ===== Vòng 3: VyStock =====
+    const K = window.VyStock;
+    eq('parsePrice "25,3" (nghìn đồng)', K.parsePrice('25,3'), 25300);
+    eq('parsePrice "25.3"', K.parsePrice('25.3'), 25300);
+    eq('parsePrice "25.300"', K.parsePrice('25.300'), 25300);
+    eq('parsePrice "25,300"', K.parsePrice('25,300'), 25300);
+    eq('parsePrice "25300"', K.parsePrice('25300'), 25300);
+    eq('parsePrice "128,5"', K.parsePrice('128,5'), 128500);
+    eq('parsePrice số 1.5', K.parsePrice(1.5), 1500);
+    eq('parsePrice "abc" → NaN', Number.isNaN(K.parsePrice('abc')), true);
+    eq('parsePrice "0" → NaN', Number.isNaN(K.parsePrice('0')), true);
+    eq('normSymbol " fpt "', K.normSymbol(' fpt '), 'FPT');
+    eq('validSymbol E1VFVN30', K.validSymbol('E1VFVN30'), true);
+    eq('phí mua 0,15%', K.tradeCosts('buy', 1000, 25000).fee, 37500);
+    const sc = K.tradeCosts('sell', 1000, 30000);
+    eq('phí bán + thuế 0,1%', [sc.fee, sc.tax], [45000, 30000]);
+    eq('cổ tức tiền 500 CP × 1.000đ', K.cashDividend(500, 1000), { gross: 500000, tax: 25000, net: 475000 });
+    const tr = [
+      { id: 't1', date: '2026-01-01', symbol: 'FPT', side: 'opening', quantity: 200, price: 100000, fee: 0, tax: 0 },
+      { id: 't2', date: '2026-02-01', symbol: 'FPT', side: 'buy', quantity: 100, price: 130000, fee: 19500, tax: 0 },
+      { id: 't3', date: '2026-03-01', symbol: 'FPT', side: 'sell', quantity: 150, price: 140000, fee: 31500, tax: 21000 },
+      { id: 't4', date: '2026-04-01', symbol: 'FPT', side: 'dividend_stock', quantity: 30, price: 0 },
+      { id: 't5', date: '2026-05-01', symbol: 'FPT', side: 'dividend_cash', quantity: 0, price: 0, amount: 285000, tax: 15000 },
+    ];
+    const pf = K.portfolio(tr, { FPT: { price: 120000, date: '2026-12-25' } });
+    const h = pf.holdings[0];
+    eq('danh mục: lãi bán dùng giá vốn bình quân', pf.realizedByTrade.t3, 4437750);
+    eq('danh mục: số lượng sau cổ tức CP', h.qty, 180);
+    eq('danh mục: giá vốn còn lại', h.cost, 16509750);
+    eq('danh mục: giá vốn bình quân giảm sau cổ tức CP', h.avgPrice, 91721);
+    eq('danh mục: lãi tạm tính', h.unrealized, 5090250);
+    eq('danh mục: cổ tức tiền', pf.totals.dividends, 285000);
+    eq('danh mục: tỷ trọng 100%', h.weight, 1);
+    eq('danh mục: chưa có giá → lãi tạm tính null', K.portfolio(tr).holdings[0].unrealized, null);
+    eq('bán quá số đang có → cảnh báo', K.portfolio([{ id: 'x', date: '2026-01-01', symbol: 'VNM', side: 'sell', quantity: 100, price: 60000 }]).warnings.length, 1);
+    eq('heldAt FPT ngày 15/02', K.heldAt(tr, 'FPT', '2026-02-15'), 300);
+    const mo = K.monthly(pf.events, 2026);
+    eq('báo cáo tháng 3: lãi bán', mo[2].sellPnl, 4437750);
+    eq('báo cáo tháng 2: phí mua', mo[1].fees, 19500);
+    eq('báo cáo tháng 5: cổ tức', mo[4].dividends, 285000);
+    eq('theo mã: tổng', K.bySymbol(pf.events, 2026)[0].total, 4437750 + 285000);
+    eq('lệnh trùng', K.findDuplicateTrades([tr[1], { ...tr[1], quantity: 200 }, tr[1]], tr.slice(0, 1)), [false, false, true]);
+    eq('parseSide', ['Mua', 'Bán', 'Cổ tức tiền', 'Cổ tức CP', 'Đầu kỳ', 'xyz'].map(K.parseSide), ['buy', 'sell', 'dividend_cash', 'dividend_stock', 'opening', null]);
+
+    // ===== Vòng 4: VyAsset =====
+    const A = window.VyAsset;
+    eq('addMonths 31/01 + 1 tháng', A.addMonths('2026-01-31', 1), '2026-02-28');
+    eq('addMonths 15/11 + 6 tháng', A.addMonths('2026-11-15', 6), '2027-05-15');
+    const dep = { type: 'deposit', amount: 100000000, rate: 6.2, term_months: 12, start_date: '2026-01-01' };
+    eq('sổ tiết kiệm: lãi dồn 181 ngày', A.depositValue(dep, '2026-07-01').interest, Math.round(100000000 * 0.062 * 181 / 365));
+    eq('sổ tiết kiệm: đáo hạn', A.depositValue(dep, '2027-03-01').matured, true);
+    eq('sổ tiết kiệm: sau đáo hạn không dồn thêm', A.depositValue(dep, '2027-03-01').interest, 6200000);
+    eq('sổ tiết kiệm: ngày đáo hạn', A.depositValue(dep, '2026-07-01').maturity, '2027-01-01');
+    const gold = { type: 'gold', quantity: 5, buy_price: 8000000 };
+    eq('vàng có giá: giá trị', A.value(gold, { gold: { price: 8500000 } }).value, 42500000);
+    eq('vàng có giá: lãi tạm tính', A.value(gold, { gold: { price: 8500000 } }).unrealized, 2500000);
+    eq('vàng chưa có giá: tính theo giá vốn', A.value(gold, {}), { value: 40000000, priced: false, cost: 40000000, unrealized: null });
+    const nw = A.netWorth({ assets: [{ type: 'cash', amount: 20000000 }, { type: 'cash', amount: 5000000 }, gold, { type: 'usd', quantity: 0, buy_price: 0 }], prices: { gold: { price: 8500000 } }, stocksValue: 30000000, debts: 52000000, today: '2026-12-25' });
+    eq('tài sản ròng: tổng', nw.total, 25000000 + 42500000 + 30000000);
+    eq('tài sản ròng: ròng', nw.net, 97500000 - 52000000);
+    eq('tài sản ròng: theo loại', [nw.byKind.cash, nw.byKind.gold, nw.byKind.stocks], [25000000, 42500000, 30000000]);
+    eq('tài sản ròng: thiếu giá vàng', A.netWorth({ assets: [gold], today: '2026-12-25' }).missing, ['gold']);
+    eq('snapshot: không đổi → null', A.snapshot({ '2026-12': { total: 1, debts: 0, net: 1 } }, '2026-12', { total: 1, debts: 0, net: 1 }), null);
+    eq('snapshot: cập nhật tháng', A.snapshot({}, '2026-12', { total: 5, debts: 2, net: 3 }), { '2026-12': { total: 5, debts: 2, net: 3 } });
+    eq('median', A.median([5, 1, 3, 2]), 2.5);
+    // dữ liệu chi: Ăn uống 3tr/tháng, Shopee 1tr/tháng ở 3 tháng trước
+    const hx = [];
+    ['2026-09', '2026-10', '2026-11'].forEach((m) => {
+      for (let d = 1; d <= 10; d++) hx.push({ date: `${m}-${String(d).padStart(2, '0')}`, kind: 'expense', amount: 300000, category_id: 'food' });
+      hx.push({ date: `${m}-05`, kind: 'expense', amount: 1000000, category_id: 'shop' });
+    });
+    const curFood = Array.from({ length: 10 }, (_, i) => ({ date: `2026-12-${String(i + 1).padStart(2, '0')}`, kind: 'expense', amount: 300000, category_id: 'food' }));
+    const an = A.anomalies([...hx, ...curFood], '2026-12', '2026-12-10');
+    eq('bất thường: Ăn uống ước tính vượt', an[0] && [an[0].type, an[0].category_id, an[0].projected, an[0].avg], ['rising', 'food', 9300000, 3000000]);
+    eq('bất thường: chưa đủ 7 ngày thì không ước tính', A.anomalies([...hx, ...curFood.slice(0, 5)], '2026-12', '2026-12-05').length, 0);
+    const big = A.anomalies([...hx, { date: '2026-12-03', kind: 'expense', amount: 1200000, category_id: 'food' }], '2026-12', '2026-12-31');
+    eq('bất thường: khoản chi lớn', big.some((x) => x.type === 'big' && x.tx.amount === 1200000), true);
+    eq('bất thường: danh mục mới', A.anomalies([...hx, { date: '2026-12-03', kind: 'expense', amount: 800000, category_id: 'beauty' }], '2026-12', '2026-12-31')[0].type, 'new');
+    eq('bất thường: bỏ qua khoản trả nợ', A.anomalies([...hx, { date: '2026-12-03', kind: 'expense', amount: 8000000, category_id: 'food', debt_id: 'd' }], '2026-12', '2026-12-31').length, 0);
+    eq('bất thường: chưa có lịch sử', A.anomalies(curFood, '2026-12', '2026-12-10'), []);
+    const nov = hx.filter((t) => t.date.startsWith('2026-11'));
+    eq('bất thường: chỉ tính tháng đã có ghi chép', A.anomalies([...nov, ...curFood], '2026-12', '2026-12-10')[0]?.avg, 3000000);
+    const bills = [...['2026-10', '2026-11'].map((m) => ({ date: `${m}-03`, kind: 'expense', amount: 650000, category_id: 'bill' })), { date: '2026-12-03', kind: 'expense', amount: 650000, category_id: 'bill' }];
+    eq('bất thường: khoản cố định không bị ước tính theo nhịp', A.anomalies(bills, '2026-12', '2026-12-10'), []);
+    const id1 = A.idle({ avgIncome: 18000000, avgExpense: 12000000, emergencyTarget: 36000000, emergencyCurrent: 20000000, liquid: 30000000, savingsPct: 6.2, nonTermPct: 0.2 });
+    eq('nhàn rỗi: tiền dư', id1.surplus, 6000000);
+    eq('nhàn rỗi: thiếu quỹ dự phòng', [id1.emergencyGap, id1.monthsToFill, id1.toEmergency], [16000000, 3, 6000000]);
+    eq('nhàn rỗi: tiền rảnh trong tài khoản', [id1.idleCash, id1.lostPerYear], [18000000, 1080000]);
+    eq('giá vàng/chỉ: nghìn đồng, đồng, giá lượng', [A.goldPerChi(8450), A.goldPerChi(8450000), A.goldPerChi(84500000), A.goldPerChi(0)], [8450000, 8450000, 8450000, 0]);
+    eq('tỷ giá USD', [A.usdRate(26.3), A.usdRate(26300)], [26300, 26300]);
+    eq('nhàn rỗi: đủ quỹ dự phòng', A.idle({ avgIncome: 10, avgExpense: 4, emergencyTarget: 12, emergencyCurrent: 20 }).restSurplus, 6);
+
+    // ===== Vòng 5: ngân sách phong bì =====
+    const B = window.VyBudget;
+    eq('làm tròn lên 10.000', [B.roundUp(47500), B.roundUp(40000), B.roundUp(40001), B.roundUp(1), B.roundUp(0), B.roundUp(-5000)], [50000, 40000, 50000, 10000, 0, 0]);
+    eq('ngày đưa tiền Tết', [B.tetGiftDate(2027), B.tetGiftDate(2026), B.tetGiftDate(2030), B.tetGiftDate(1999)], ['2027-01-30', '2026-02-10', '2030-01-27', null]);
+    const evs = [
+      { id: 'm', name: 'Sinh nhật mẹ', type: 'birthday', month: 2, day: 30, amount: 1000000 },
+      { id: 't', name: 'Tết phụ gia đình', type: 'tet', amount: 2000000 },
+      { id: 'x', name: 'Mua sắm cuối năm', type: 'custom', month: 12, amount: 3000000, category_id: 'shop' },
+      { id: 'o', name: 'Đám cưới bạn', type: 'custom', month: 3, year: 2027, amount: 500000 },
+    ];
+    eq('dịp tháng 2/2026: sinh nhật (ngày 30 → 28) + Tết', B.eventsInMonth(evs, '2026-02').map((e) => [e.id, e.date]), [['t', '2026-02-10'], ['m', '2026-02-28']]);
+    eq('dịp tháng 1/2027: Tết rơi vào tháng 1', B.eventsInMonth(evs, '2027-01').map((e) => e.id), ['t']);
+    eq('dịp một lần chỉ đúng năm', [B.eventsInMonth(evs, '2027-03').length, B.eventsInMonth(evs, '2028-03').length], [1, 0]);
+    const btx = [
+      ...['2026-09', '2026-10', '2026-11'].map((m, i) => ({ date: `${m}-05`, kind: 'expense', amount: [3000000, 3200000, 3350000][i], category_id: 'food' })),
+      { date: '2026-11-08', kind: 'expense', amount: 1234000, category_id: 'shop' },
+      { date: '2026-11-09', kind: 'income', amount: 9000000, category_id: 'sal' },
+    ];
+    const sg = B.suggest({ txs: btx, key: '2026-12', catIds: ['food', 'shop', 'gift', 'new'], fallback: { new: 255000 }, skip: ['gift'] });
+    eq('đề xuất: trung bình 3 tháng, làm tròn lên', sg.lines.food, 3190000);
+    eq('đề xuất: chỉ chia cho tháng đã có ghi chép', sg.lines.shop, 420000);
+    eq('đề xuất: bỏ danh mục dịp đặc biệt', 'gift' in sg.lines, false);
+    eq('đề xuất: chưa có lịch sử thì lấy hạn mức cũ', B.suggest({ txs: [], key: '2026-12', catIds: ['new'], fallback: { new: 255000 } }).lines.new, 260000);
+    eq('mức: ăn uống chỉ báo khi vượt', [B.level(900, 1000, true), B.level(1001, 1000, true), B.level(800, 1000), B.level(700, 1000), B.level(50, 0), B.level(1000, 1000)], ['ok', 'over', 'warn', 'ok', 'unplanned', 'warn']);
+    const decTx = [
+      { date: '2026-12-03', kind: 'expense', amount: 2500000, category_id: 'food' },
+      { date: '2026-12-04', kind: 'expense', amount: 1000000, category_id: 'gift' },
+      { date: '2026-12-05', kind: 'expense', amount: 3000000, category_id: 'shop' },
+      { date: '2026-12-06', kind: 'expense', amount: 600000, category_id: 'shop' },
+      { date: '2026-12-03', kind: 'expense', amount: 650000, category_id: 'bill' },
+      { date: '2026-11-30', kind: 'expense', amount: 999, category_id: 'shop' },
+    ];
+    const env = B.envelopes({ lines: { food: 3000000, shop: 1000000, bill: 650000 }, events: B.eventsInMonth(evs, '2026-12'), txs: decTx, key: '2026-12', catIds: ['food', 'shop', 'bill', 'gift', 'none'], specialId: 'gift', lenient: ['food'] });
+    eq('phong bì: cộng dịp vào đúng danh mục, hóa đơn trả đủ không báo', env.rows.map((r) => [r.id, r.total, r.spent, r.left, r.level]), [['food', 3000000, 2500000, 500000, 'ok'], ['shop', 4000000, 3600000, 400000, 'warn'], ['bill', 650000, 650000, 0, 'ok'], ['gift', 0, 1000000, -1000000, 'unplanned']]);
+    eq('phong bì: tổng', [env.total, env.spent, env.left], [7650000, 7750000, -100000]);
+    eq('còn mỗi ngày', [B.perDay(1500000, '2026-12', '2026-12-17'), B.perDay(100, '2026-11', '2026-12-17'), B.perDay(-5, '2026-12', '2026-12-31')], [{ days: 15, amount: 100000 }, null, { days: 1, amount: 0 }]);
+    eq('cảnh báo khi lưu', [B.alertText(env.rows[1], 'Shopee').text, B.alertText(env.rows[0], 'Ăn uống')], ['Shopee đã dùng 90%, còn 400.000đ', null]);
+    const cl = B.close(env.rows.slice(0, 2), { food: 2462000, shop: '' });
+    eq('chốt tháng: lệch tiền lẻ và tiền để dành', [cl.rows[0].diff, cl.rows[1].diff, cl.diff, cl.saved, cl.over], [-38000, 0, -38000, 938000, 0]);
+    eq('chốt tháng: chi vượt thì không có tiền để dành', [B.close(env.rows, {}).saved, B.close(env.rows, {}).over], [0, 100000]);
+
+    // ===== Vòng 6: kế hoạch chi tiêu nhập từ tệp (dữ liệu giả, không phải số thật) =====
+    const P = window.VyPlan;
+    const raw = {
+      app: 'vy-wallet-plan', meta: { asOf: '2026-12-26', period: { start: '2026-12-26', end: '2027-02-28' } },
+      activeScenarioId: 'b',
+      accounts: [{ id: 'x', balance: 123 }],
+      scenarios: [
+        { id: 'a', name: 'Phương án A', budgets: [] },
+        { id: 'b', name: 'Phương án B', dailyLimitByCategory: { food: 100000, other: 40000 },
+          budgets: [{ start: '2026-12-26', end: '2026-12-31', days: 6, food: 600000, other: 240000 }, { start: '2027-01-01', end: '2027-01-31', days: 31, food: 3100000, other: 1240000 }],
+          plannedTransactions: [
+            { id: 'r', date: '2027-01-20', name: 'Tiền nhà', category: 'housing', amount: -5000000 },
+            { id: 's', date: '2027-01-10', name: 'Lương', category: 'salary', amount: 15000000 },
+            { id: 'tet', date: '2027-02-03', name: 'Tết cho gia đình', category: 'family', amount: -1000000 },
+            { id: 'bad', date: 'không rõ', name: 'Lỗi', amount: -1 },
+          ],
+          expectedBalanceExcludingCakeAndCimb: { '2027-01-10': 9000000, '2027-02-14': 30000, '2027-02-28': 500000 } },
+      ],
+      rules: [{ id: 'bnpl', name: 'Không mua trả sau', until: '2027-02-15' }, { id: 'no-stock', name: 'Không nạp chứng khoán', until: '2027-02-28' }, { id: 'lock-cake', name: 'Không tất toán sổ Cake', until: '2027-06-20' }, { id: 'no-trip-deposit', name: 'Không cọc đi Hàn', until: '2027-02-15' }, { id: 'la', name: 'Quy tắc lạ', until: '2027-02-01' }],
+      checkpoints: [{ date: '2027-01-10', check: 'Đã nhận lương' }, { date: '2026-12-28', check: 'Đã gửi kỳ hạn', ifFailed: 'Gửi trước ngày 30' }],
+      openQuestions: ['Hỏi A', '', 'Hỏi B'],
+      insights: [{ severity: 'info', text: 'Ghi chú' }, { severity: 'critical', text: 'Quan trọng' }, { severity: 'lạ', text: 'Không rõ mức' }, { severity: 'warning', text: 'Lưu ý' }],
+      categoryMap: { housing: 'Nhà ở', family: 'Khác' }, fixedCategories: ['Nhà ở'], foodCategories: ['Ăn uống'],
+    };
+    const pl = P.parse(raw);
+    eq('kế hoạch: chọn đúng phương án đang dùng', pl.scenario.name, 'Phương án B');
+    eq('kế hoạch: bỏ dòng sai ngày, không lưu số dư tài khoản', [pl.planned.length, 'accounts' in pl], [3, false]);
+    eq('kế hoạch: số dư thấp nhất', pl.scenario.low, { date: '2027-02-14', amount: 30000 });
+    eq('kế hoạch: tệp sai mẫu thì báo lỗi', (() => { try { P.parse({ app: 'khác' }); return 'ok'; } catch (e) { return 'lỗi'; } })(), 'lỗi');
+    eq('kế hoạch: insight quan trọng trước', P.sortInsights(pl.insights).map((x) => x.text), ['Quan trọng', 'Lưu ý', 'Ghi chú', 'Không rõ mức']);
+    eq('kế hoạch: mốc kiểm tra theo ngày, mốc kế tiếp chưa tick', [pl.checkpoints[0].date, P.nextCheckpoint(pl, {}, '2026-12-29').check, P.cpStatus(pl.checkpoints[0], {}, '2026-12-29'), P.nextCheckpoint(pl, { [P.cpKey(pl.checkpoints[0])]: { done: true } }, '2026-12-29').check], ['2026-12-28', 'Đã gửi kỳ hạn', 'overdue', 'Đã nhận lương']);
+    eq('kế hoạch: bỏ câu hỏi trống', pl.questions, ['Hỏi A', 'Hỏi B']);
+    eq('kế hoạch: chỉ tự lập phong bì cho tháng phủ trọn', P.fullMonths(pl), ['2027-01']);
+    const ml = P.monthLines({ plan: pl, key: '2027-01', foodId: 'food', flexIds: ['food', 'shop', 'go', 'none'], weights: { shop: 3, go: 1, none: 0 }, fallbackId: 'other', catIdOf: (n) => ({ 'Nhà ở': 'home', 'Khác': 'other' }[n]) });
+    eq('kế hoạch: ăn uống theo ngày, chi khác chia theo tỷ lệ, cộng khoản cố định', ml.lines, { food: 3100000, shop: 930000, go: 310000, home: 5000000 });
+    eq('kế hoạch: chưa có lịch sử thì chi khác vào một phong bì', P.monthLines({ plan: pl, key: '2027-01', foodId: 'food', flexIds: ['shop'], weights: {}, fallbackId: 'other', catIdOf: () => 'home' }).lines.other, 1240000);
+    eq('kế hoạch: có khoản Tết riêng', P.hasTet(pl), true);
+    const cid = (n) => ({ 'Nhà ở': 'home', 'Khác': 'other' }[n]);
+    eq('mỗi ngày còn: khoản cố định chưa trả', P.unpaidFixed({ plan: pl, key: '2027-01', txs: [], catIdOf: cid }).map((t) => [t.id, t.amount]), [['r', 5000000]]);
+    eq('mỗi ngày còn: đã trả (từ 90%) thì thôi trừ', [
+      P.unpaidFixed({ plan: pl, key: '2027-01', txs: [{ date: '2027-01-22', kind: 'expense', amount: 4600000, category_id: 'home' }], catIdOf: cid }).length,
+      P.unpaidFixed({ plan: pl, key: '2027-01', txs: [{ date: '2027-01-22', kind: 'expense', amount: 400000, category_id: 'home' }], catIdOf: cid }).length,
+    ], [0, 1]);
+    const hit = (note, cat = '', date = '2027-01-05') => P.ruleHits(pl, { date, note, amount: 1 }, cat).map((r) => r.id);
+    eq('báo đỏ: mua trả sau', [hit('Mua váy SPayLater'), hit('mua trước trả sau'), hit('Trả ví trả sau Shopee', 'Trả nợ')], [['bnpl'], ['bnpl'], []]);
+    eq('báo đỏ: nạp chứng khoán, rút Cake, cọc đi Hàn', [hit('Nạp tiền chứng khoán SSI'), hit('Rút sổ Cake'), hit('Đặt cọc tour Hàn Quốc'), hit('Cà phê')], [['no-stock'], ['lock-cake'], ['no-trip-deposit'], []]);
+    eq('báo đỏ: hết hạn quy tắc thì thôi báo', [hit('Mua SPayLater', '', '2027-02-16'), hit('Rút sổ Cake', '', '2027-03-01')], [[], ['lock-cake']]);
+    eq('báo đỏ: bỏ qua khoản điều chỉnh tiền lẻ', P.ruleHits(pl, { date: '2027-01-05', note: 'trả sau', source: 'adjust' }).length, 0);
+
+    document.getElementById('summary').innerHTML = fail
+      ? `<b class="fail">${fail} lỗi</b>, ${pass} đạt`
+      : `<b class="pass">Tất cả ${pass} kiểm thử đều đạt 💎</b>`;
+    window.__TEST_RESULT__ = { pass, fail };
+  </script>
+</body>
+</html>
